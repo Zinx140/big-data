@@ -1,4 +1,4 @@
-name: music-lambda
+name: project-big-data
 
 x-spark: &spark
   image: music-lambda-spark:local
@@ -98,7 +98,7 @@ services:
       <<: *settings
       MUSIC_INFO_FILENAME: ${MUSIC_INFO_FILENAME:-Music Info.csv}
     volumes:
-      - ./data:/dataset:ro
+      - ./data:/data:ro
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       kafka-init: {condition: service_completed_successfully}
@@ -133,7 +133,7 @@ services:
       MUSIC_INFO_FILENAME: ${MUSIC_INFO_FILENAME:-Music Info.csv}
     command: ["python3", "/app/schedule.py"]
     volumes:
-      - ./data:/dataset:ro
+      - ./data:/data:ro
       - ./docker/hadoop:/music-conf:ro
     depends_on:
       datanode: {condition: service_started}
