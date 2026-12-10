@@ -1,0 +1,5 @@
+.env
+__pycache__/
+data/*
+!data/sample.csv
+!data/sample-music-info.csv
