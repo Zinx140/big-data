@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rekomendasi Musik</title>
+  <title>Music Recommendations</title>
   <style>
     :root {
       color-scheme: dark;
@@ -50,6 +50,7 @@
     [hidden] { display: none !important; }
     @media (max-width: 36rem) {
       main { padding-top: 2rem; }
+      h1 { font-size: clamp(1.75rem, 7vw, 2.4rem); }
       li { gap: .6rem; }
     }
   </style>
@@ -57,25 +58,25 @@
 <body>
   <main>
     <header>
-      <h1>Rekomendasi Musik</h1>
-      <p>Temukan lagu pilihanmu dan lihat peringkat berubah setelah kamu memutar lagu.</p>
+      <h1>Music Recommendations</h1>
+      <p>Discover your recommended tracks and see how their rankings change as you listen.</p>
     </header>
     <form id="user-form">
       <label for="user-id">User ID</label>
       <div class="controls">
         <input id="user-id" name="user_id" required autocomplete="off" autocapitalize="none" spellcheck="false">
-        <button type="submit">Lihat rekomendasi</button>
+        <button type="submit">View recommendations</button>
       </div>
     </form>
     <p id="status" role="status"></p>
-    <section id="player" aria-label="Pemutar preview" hidden>
+    <section id="player" aria-label="Preview player" hidden>
       <p id="now-playing"></p>
       <audio id="audio" controls preload="none"></audio>
     </section>
     <section id="results" aria-labelledby="results-title" hidden>
       <div class="section-header">
-        <h2 id="results-title">Ranking lagu</h2>
-        <button id="refresh" type="button">Muat ulang</button>
+        <h2 id="results-title">Track rankings</h2>
+        <button id="refresh" type="button">Refresh</button>
       </div>
       <ol id="tracks"></ol>
     </section>
@@ -90,7 +91,7 @@
     const player = document.querySelector("#player");
     const audio = document.querySelector("#audio");
     const nowPlaying = document.querySelector("#now-playing");
-    const scoreFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 });
+    const scoreFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 3 });
     const unavailablePreviews = new Set();
     let userId = "";
     let busy = false;
@@ -133,15 +134,15 @@
           const seconds = Math.floor(track.duration_ms / 1000);
           metadata.push(Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"));
         }
-        metadata.push("Skor " + scoreFormat.format(item.score));
+        metadata.push("Score " + scoreFormat.format(item.score));
 
         const row = element("li", "");
         const song = element("div", "", "song");
         song.append(element("strong", title), element("p", metadata.join(" · "), "meta"));
-        const play = element("button", preview ? "" : "Catat play", preview ? "play preview-button" : "play");
+        const play = element("button", preview ? "" : "Log play", preview ? "play preview-button" : "play");
         play.type = "button";
         play.disabled = busy;
-        play.title = preview ? "Putar preview" : "Catat play";
+        play.title = preview ? "Play preview" : "Log play";
         play.setAttribute("aria-label", play.title + ": " + title);
         play.addEventListener("click", () => {
           recordPlay(item, title, unavailablePreviews.has(item.track_id) ? null : preview, play);
@@ -155,8 +156,8 @@
 
     async function getRecommendations(id) {
       const response = await fetch("/recommendations/" + encodeURIComponent(id), { cache: "no-store" });
-      if (response.status === 404) throw new Error("Rekomendasi untuk user ID ini belum tersedia.");
-      if (!response.ok) throw new Error("Rekomendasi gagal dimuat. Coba lagi.");
+      if (response.status === 404) throw new Error("No recommendations found for this user ID.");
+      if (!response.ok) throw new Error("Could not load recommendations. Try again.");
       return (await response.json()).recommendations;
     }
 
@@ -171,12 +172,13 @@
         results.hidden = true;
       }
       setBusy(true);
-      message("Memuat rekomendasi…");
+      message("Loading recommendations…");
       try {
         const items = await getRecommendations(id);
         userId = id;
         render(items);
-        message(items.length ? items.length + " lagu untuk " + id + "." : "Belum ada lagu untuk user ini.");
+        const tracks = items.length === 1 ? "track" : "tracks";
+        message(items.length ? items.length + " " + tracks + " for " + id + "." : "No tracks available for this user yet.");
       } catch (error) {
         message(error.message, true);
       } finally {
@@ -192,41 +194,41 @@
         player.hidden = false;
         audio.src = preview;
         try {
-          message("Memuat preview…");
+          message("Loading preview…");
           await audio.play();
         } catch {
           unavailablePreviews.add(item.track_id);
           player.hidden = true;
           button.classList.remove("preview-button");
-          button.textContent = "Catat play";
-          button.title = "Catat play";
-          button.setAttribute("aria-label", "Catat play: " + title);
-          message("Preview tidak tersedia. Kamu bisa mencatat play secara manual.", true);
+          button.textContent = "Log play";
+          button.title = "Log play";
+          button.setAttribute("aria-label", "Log play: " + title);
+          message("Preview unavailable. You can log the play manually.", true);
           setBusy(false);
           return;
         }
       }
 
       try {
-        message("Mengirim play…");
+        message("Submitting play…");
         const response = await fetch("/plays", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ user_id: userId, track_id: item.track_id })
         });
-        if (!response.ok) throw new Error("Play gagal tercatat. Coba lagi.");
-        message("Play diterima. Menunggu pembaruan ranking…");
+        if (!response.ok) throw new Error("Could not log the play. Try again.");
+        message("Play accepted. Waiting for rankings to update…");
         for (let attempt = 0; attempt < 8; attempt++) {
           await new Promise((resolve) => setTimeout(resolve, 1000));
           const items = await getRecommendations(userId);
           render(items);
           const last = items[items.length - 1];
           if (last?.track_id === item.track_id && last.score < item.score) {
-            message(title + " sekarang ada di peringkat " + last.rank + ".");
+            message(title + " is now ranked " + last.rank + ".");
             return;
           }
         }
-        message("Play tercatat. Gunakan Muat ulang untuk mengecek ranking terbaru.");
+        message("Play logged. Select Refresh to check the latest rankings.");
       } catch (error) {
         message(error.message, true);
       } finally {
@@ -238,7 +240,7 @@
       event.preventDefault();
       const id = input.value.trim();
       if (id) loadUser(id);
-      else message("Masukkan user ID terlebih dahulu.", true);
+      else message("Enter a user ID first.", true);
     });
     refresh.addEventListener("click", () => loadUser(userId));
   </script>
