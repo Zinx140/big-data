@@ -18,6 +18,7 @@ def read_csv(filepath):
         spark.read.format("csv")
         .option("header", "true")
         .option("inferSchema", "true")
+        .option("escape", '"')
         .load(filepath)
     )
 
@@ -81,15 +82,12 @@ def clean_mongo_histories(df):
 
 
 def transform_music_info():
-    source = f"{BRONZE_PATH}/Music Info.csv"
+    filename = os.getenv("MUSIC_INFO_FILENAME", "Music Info.csv")
+    source = f"{BRONZE_PATH}/{filename}"
     destination = f"{SILVER_PATH}/music_info"
 
     if not fs.exists(Path(source)):
         raise FileNotFoundError(source)
-
-    if is_processed(destination):
-        print("Music info already processed. Skipping.")
-        return
 
     df = read_csv(source)
     df_cleaned = clean_music_info(df)
@@ -97,7 +95,8 @@ def transform_music_info():
 
 
 def transform_listening_history():
-    source = f"{BRONZE_PATH}/User Listening History.csv"
+    filename = os.getenv("DATASET_FILENAME", "User Listening History.csv")
+    source = f"{BRONZE_PATH}/{filename}"
     destination = f"{SILVER_PATH}/listening_history"
 
     if not fs.exists(Path(source)):
@@ -194,7 +193,8 @@ def main():
         print("Data transformation completed.")
     except Exception as e:
         print(f"Transformation process failed: {e}")
-
-    spark.stop()
+        raise
+    finally:
+        spark.stop()
 
 main()

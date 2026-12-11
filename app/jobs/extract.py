@@ -23,7 +23,7 @@ def check_mongodb_connection():
         return {"mongodb": "unavailable"}
     return {"mongodb": "connected"}
 
-def extract_csv(file_path):
+def extract_csv(file_path, overwrite=False):
     try:
         fs = spark._jvm.org.apache.hadoop.fs.FileSystem.get(hadoop_conf)
         Path = spark._jvm.org.apache.hadoop.fs.Path
@@ -35,14 +35,15 @@ def extract_csv(file_path):
             fs.mkdirs(bronze_path)
 
         hdfs_path = Path(bronze_path, local_path.getName())
-        if fs.exists(hdfs_path):
+        if fs.exists(hdfs_path) and not overwrite:
             print(f"File {hdfs_path} already exists in HDFS. Skipping extraction.")
             return
 
-        fs.copyFromLocalFile(False, False, local_path, hdfs_path)
+        fs.copyFromLocalFile(False, overwrite, local_path, hdfs_path)
         print(f"Extracted CSV file {file_path} to HDFS at {hdfs_path}.")
     except Exception as e:
         print(f"Error extracting CSV file {file_path}: {e}")
+        raise
 
 def extract_mongo(batch_size=10000):
     uri = os.getenv("MONGO_URI", "mongodb://host.docker.internal:27017/music")
@@ -161,8 +162,10 @@ def main():
 
     print("="*50)
     print("Extracting data...")
-    extract_csv("file:///data/Music Info.csv")
-    extract_csv("file:///data/User Listening History.csv")
+    music_info = os.getenv("MUSIC_INFO_FILENAME", "Music Info.csv")
+    listening_history = os.getenv("DATASET_FILENAME", "User Listening History.csv")
+    extract_csv(f"file:///data/{music_info}", overwrite=True)
+    extract_csv(f"file:///data/{listening_history}")
     
     spark.stop()
 

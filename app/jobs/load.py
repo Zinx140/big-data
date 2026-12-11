@@ -151,8 +151,9 @@ def aggregate_data():
         print("Data aggregation completed successfully.")
     except Exception as e:
         print(f"Error during data aggregation: {e}")
-
-    df.unpersist()
+        raise
+    finally:
+        df.unpersist()
 
 
 def main():
@@ -167,7 +168,8 @@ def main():
 
     except Exception as e:
         print(f"Aggregation process failed: {e}")
-        
-    spark.stop()
+        raise
+    finally:
+        spark.stop()
 
 main()

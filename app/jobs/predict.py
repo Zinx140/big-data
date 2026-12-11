@@ -10,7 +10,7 @@ HDFS_ROOT = os.environ["HDFS_ROOT"].rstrip("/")
 GOLD_PATH = f"{HDFS_ROOT}/gold"
 MODEL_PATH = f"{HDFS_ROOT}/models/als"
 
-RECOMMENDATION_LIMIT = 100
+RECOMMENDATION_LIMIT = int(os.getenv("BATCH_CANDIDATES", "100"))
 
 hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
 
@@ -36,8 +36,6 @@ def load_id_mapping():
 
 def generate_recommendations(model):
     print("Generating recommendations...")
-    # Keep the model's block size. Small item blocks increase the number of
-    # intermediate top-k candidates Spark has to merge per user.
     return model.recommendForAllUsers(RECOMMENDATION_LIMIT)
 
 
@@ -102,8 +100,7 @@ def predict_data():
     model = load_model()
 
     if model is None:
-        print("ALS model not found. Please run the training process first.")
-        return
+        raise FileNotFoundError(f"ALS model not found at {MODEL_PATH}")
     
     df = generate_recommendations(model)
 

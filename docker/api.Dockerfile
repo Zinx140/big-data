@@ -3,4 +3,4 @@ WORKDIR /app
 RUN pip install --no-cache-dir fastapi==0.115.12 uvicorn==0.34.2 pymongo==4.12.1 confluent-kafka==2.10.0
 COPY app/ /app/
 USER 65534:65534
-CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "api.api:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rekomendasi Musik</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      color: #f7f0e4;
+      background: #171722;
+      --muted: #c3bccd;
+      --border: #433c51;
+      --accent: #ffcd8e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 64rem); margin: 0 auto; padding: 3.5rem 0; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 1.5rem; }
+    h1 { margin: 0 0 .5rem; font-family: Georgia, serif; font-size: clamp(2.4rem, 7vw, 4.5rem); }
+    h2 { margin: 0; font-size: 1.25rem; }
+    p { margin: 0; color: var(--muted); }
+    form, section { margin-top: 1.5rem; }
+    label { display: block; margin-bottom: .5rem; font-weight: 650; }
+    .controls, .section-header { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+    .section-header { justify-content: space-between; }
+    input, button { font: inherit; border: 1px solid var(--border); border-radius: .5rem; padding: .6rem .8rem; }
+    input { flex: 1 1 14rem; min-width: 0; background: #22212f; }
+    button { background: #2a2738; color: inherit; cursor: pointer; }
+    button[type="submit"], .play { background: var(--accent); color: #241a21; border-color: var(--accent); font-weight: 650; }
+    .play { white-space: nowrap; }
+    .preview-button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; }
+    .preview-button::before {
+      content: "";
+      border-block: .42rem solid transparent;
+      border-left: .68rem solid currentColor;
+      margin-left: .14rem;
+    }
+    button:disabled { opacity: .65; cursor: wait; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    #status { min-height: 1.5em; margin-top: .85rem; }
+    #status.error { color: #ffaaa9; }
+    ol { list-style: none; padding: 0; margin: .75rem 0 0; }
+    li { display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; align-items: center; gap: .9rem; padding: .8rem 0; border-bottom: 1px solid var(--border); }
+    .rank { font-variant-numeric: tabular-nums; color: var(--accent); }
+    .song { overflow-wrap: anywhere; }
+    .meta { margin-top: .2rem; font-size: .875rem; }
+    audio { display: block; width: min(100%, 22rem); margin-top: .5rem; }
+    [hidden] { display: none !important; }
+    @media (max-width: 36rem) {
+      main { padding-top: 2rem; }
+      li { gap: .6rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Rekomendasi Musik</h1>
+      <p>Temukan lagu pilihanmu dan lihat peringkat berubah setelah kamu memutar lagu.</p>
+    </header>
+    <form id="user-form">
+      <label for="user-id">User ID</label>
+      <div class="controls">
+        <input id="user-id" name="user_id" required autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="submit">Lihat rekomendasi</button>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <section id="player" aria-label="Pemutar preview" hidden>
+      <p id="now-playing"></p>
+      <audio id="audio" controls preload="none"></audio>
+    </section>
+    <section id="results" aria-labelledby="results-title" hidden>
+      <div class="section-header">
+        <h2 id="results-title">Ranking lagu</h2>
+        <button id="refresh" type="button">Muat ulang</button>
+      </div>
+      <ol id="tracks"></ol>
+    </section>
+  </main>
+  <script>
+    const form = document.querySelector("#user-form");
+    const input = document.querySelector("#user-id");
+    const feedback = document.querySelector("#status");
+    const results = document.querySelector("#results");
+    const list = document.querySelector("#tracks");
+    const refresh = document.querySelector("#refresh");
+    const player = document.querySelector("#player");
+    const audio = document.querySelector("#audio");
+    const nowPlaying = document.querySelector("#now-playing");
+    const scoreFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 });
+    const unavailablePreviews = new Set();
+    let userId = "";
+    let busy = false;
+
+    function message(text, error = false) {
+      feedback.textContent = text;
+      feedback.classList.toggle("error", error);
+    }
+
+    function setBusy(value) {
+      busy = value;
+      for (const control of document.querySelectorAll("button, #user-id")) {
+        control.disabled = value;
+      }
+    }
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function previewUrl(value) {
+      try {
+        const url = new URL(value);
+        return url.protocol === "https:" ? url.href : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function render(items) {
+      const rows = items.map((item) => {
+        const track = item.track || {};
+        const title = track.name || item.track_id;
+        const preview = unavailablePreviews.has(item.track_id) ? null : previewUrl(track.spotify_preview_url);
+        const metadata = [track.artist, track.genre, track.year].filter(Boolean);
+        if (Number.isFinite(track.duration_ms) && track.duration_ms > 0) {
+          const seconds = Math.floor(track.duration_ms / 1000);
+          metadata.push(Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"));
+        }
+        metadata.push("Skor " + scoreFormat.format(item.score));
+
+        const row = element("li", "");
+        const song = element("div", "", "song");
+        song.append(element("strong", title), element("p", metadata.join(" · "), "meta"));
+        const play = element("button", preview ? "" : "Catat play", preview ? "play preview-button" : "play");
+        play.type = "button";
+        play.disabled = busy;
+        play.title = preview ? "Putar preview" : "Catat play";
+        play.setAttribute("aria-label", play.title + ": " + title);
+        play.addEventListener("click", () => {
+          recordPlay(item, title, unavailablePreviews.has(item.track_id) ? null : preview, play);
+        });
+        row.append(element("span", item.rank, "rank"), song, play);
+        return row;
+      });
+      list.replaceChildren(...rows);
+      results.hidden = false;
+    }
+
+    async function getRecommendations(id) {
+      const response = await fetch("/recommendations/" + encodeURIComponent(id), { cache: "no-store" });
+      if (response.status === 404) throw new Error("Rekomendasi untuk user ID ini belum tersedia.");
+      if (!response.ok) throw new Error("Rekomendasi gagal dimuat. Coba lagi.");
+      return (await response.json()).recommendations;
+    }
+
+    async function loadUser(id) {
+      if (!id || busy) return;
+      const changed = id !== userId;
+      if (changed) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        player.hidden = true;
+        results.hidden = true;
+      }
+      setBusy(true);
+      message("Memuat rekomendasi…");
+      try {
+        const items = await getRecommendations(id);
+        userId = id;
+        render(items);
+        message(items.length ? items.length + " lagu untuk " + id + "." : "Belum ada lagu untuk user ini.");
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function recordPlay(item, title, preview, button) {
+      if (busy) return;
+      setBusy(true);
+      if (preview) {
+        nowPlaying.textContent = title;
+        player.hidden = false;
+        audio.src = preview;
+        try {
+          message("Memuat preview…");
+          await audio.play();
+        } catch {
+          unavailablePreviews.add(item.track_id);
+          player.hidden = true;
+          button.classList.remove("preview-button");
+          button.textContent = "Catat play";
+          button.title = "Catat play";
+          button.setAttribute("aria-label", "Catat play: " + title);
+          message("Preview tidak tersedia. Kamu bisa mencatat play secara manual.", true);
+          setBusy(false);
+          return;
+        }
+      }
+
+      try {
+        message("Mengirim play…");
+        const response = await fetch("/plays", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId, track_id: item.track_id })
+        });
+        if (!response.ok) throw new Error("Play gagal tercatat. Coba lagi.");
+        message("Play diterima. Menunggu pembaruan ranking…");
+        for (let attempt = 0; attempt < 8; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          const items = await getRecommendations(userId);
+          render(items);
+          const last = items[items.length - 1];
+          if (last?.track_id === item.track_id && last.score < item.score) {
+            message(title + " sekarang ada di peringkat " + last.rank + ".");
+            return;
+          }
+        }
+        message("Play tercatat. Gunakan Muat ulang untuk mengecek ranking terbaru.");
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const id = input.value.trim();
+      if (id) loadUser(id);
+      else message("Masukkan user ID terlebih dahulu.", true);
+    });
+    refresh.addEventListener("click", () => loadUser(userId));
+  </script>
+</body>
+</html>

@@ -89,8 +89,9 @@ def train_data():
 
     except Exception as e:
         print(f"Error during training process: {e}")
-
-    df.unpersist()
+        raise
+    finally:
+        df.unpersist()
 
 def main():
     try:
@@ -101,7 +102,7 @@ def main():
     except Exception as e:
         print(f"Training process failed: {e}")
         raise
-
-    spark.stop()
+    finally:
+        spark.stop()
 
 main()
