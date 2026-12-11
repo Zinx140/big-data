@@ -40,7 +40,7 @@ app = FastAPI(lifespan=lifespan)
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(FilePath(__file__).with_name("index.html"), media_type="text/html")
+    return FileResponse(FilePath(__file__).parents[2] / "index.html", media_type="text/html")
 
 
 @app.get("/health/mongodb", responses={503: {"description": "MongoDB unavailable"}})
