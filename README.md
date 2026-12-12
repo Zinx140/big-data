@@ -38,7 +38,7 @@ docker compose ps -a
 docker compose logs -f batch
 ```
 
-Service `batch` langsung memulai urutan `extract → transform → load → train → predict → publish`. Dengan Compose, jeda bawaan adalah **12 jam** (`BATCH_INTERVAL_SECONDS=43200`), dihitung setelah satu siklus selesai. Untuk jeda 6 jam, tambahkan `BATCH_INTERVAL_SECONDS=21600` ke `.env` lalu jalankan `docker compose up -d batch`. Jika `schedule.py` dijalankan langsung tanpa variabel itu, nilai bawaan skrip adalah 6 jam. Jika suatu job keluar dengan kode gagal, scheduler menghentikan siklus dan mencoba lagi dari awal setelah menunggu maksimal 60 detik. [Konfigurasi Compose](compose.yaml) · [Kode scheduler](app/schedule.py)
+Service `batch` langsung memulai urutan `extract → transform → load → train → predict → publish`. Jeda bawaan adalah **6 jam** (`BATCH_INTERVAL_SECONDS=21600`) setelah satu siklus berhasil selesai, baik lewat Compose maupun saat `schedule.py` dijalankan langsung. Jika suatu job keluar dengan kode gagal, scheduler menghentikan siklus dan mencoba lagi dari awal setelah menunggu maksimal 60 detik. [Konfigurasi Compose](compose.yaml) · [Kode scheduler](app/schedule.py)
 
 ### Menjalankan setiap job secara manual
 
