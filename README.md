@@ -40,6 +40,27 @@ docker compose logs -f batch
 
 Service `batch` langsung memulai urutan `extract → transform → load → train → predict → publish`. Jeda bawaan adalah **6 jam** (`BATCH_INTERVAL_SECONDS=21600`) setelah satu siklus berhasil selesai, baik lewat Compose maupun saat `schedule.py` dijalankan langsung. Jika suatu job keluar dengan kode gagal, scheduler menghentikan siklus dan mencoba lagi dari awal setelah menunggu maksimal 60 detik. [Konfigurasi Compose](compose.yaml) · [Kode scheduler](app/schedule.py)
 
+Spark menjalankan pelatihan ALS iteratif melalui MLlib, sedangkan HDFS menyimpan data dan hasil batch. Agregasi playcount juga bisa dijalankan dengan Hadoop MapReduce. Untuk menjalankan ALS dengan MapReduce, setiap iterasi perlu dirangkai dari beberapa job yang bertukar hasil perantara. [Dokumentasi ALS](https://spark.apache.org/docs/3.5.6/api/scala/org/apache/spark/ml/recommendation/ALS.html) · [Dokumentasi Hadoop MapReduce](https://hadoop.apache.org/docs/stable/hadoop-mapreduce-client/hadoop-mapreduce-client-core/MapReduceTutorial.html)
+
+Gunakan durasi `Batch job ... completed in ...s` di log untuk melihat apakah waktu habis di `load`, `train`, `predict`, atau `publish`. Jika percobaan lokal hanya memerlukan 30 kandidat per pengguna, atur `BATCH_CANDIDATES=30` di `.env` dan jalankan ulang service `batch` dengan `docker compose up -d --build batch`. Daftar yang lebih pendek mengurangi data top-K yang diolah dan ditulis. ALS tetap menghitung skor untuk pasangan pengguna dan lagu yang memiliki faktor model. Rekomendasi baru masuk ke MongoDB saat `publish` menulis hasil, dan log menyertakan `model_version` serta `updated_at` setelah penulisan selesai.
+
+Executor Spark lokal dan DataNode HDFS berjalan di container terpisah. Scheduler mengatur `spark.locality.wait=0s` sehingga task batch bisa langsung membaca blok HDFS dari container DataNode. Pada pengujian lokal, job `load` sebelumnya berhenti dengan sejumlah partisi belum dijadwalkan. Setelah konfigurasi ini diterapkan, job membaca seluruh partisi riwayat dan menyelesaikan encoding. [Kode scheduler](app/schedule.py)
+
+### Hasil uji batch penuh
+
+Pada 14 Desember 2026, satu siklus selesai dalam **1 jam 25 menit 54 detik** dengan Spark 3.5.6, `local[4]`, heap driver 4 GiB, dan hingga 100 kandidat per pengguna. Job memakai ulang riwayat statis yang sudah tersedia di HDFS. CSV sumber memuat 9.711.301 baris, dan tidak ada event MongoDB baru yang perlu diekstrak pada siklus tersebut. Durasi tiap tahap mencakup waktu startup Spark. Log percobaan lama berhenti di `load`, sehingga tersedia durasi tuntas untuk siklus baru ini saja.
+
+| Tahap | Durasi dari scheduler |
+| --- | ---: |
+| `extract` | 7,9 detik |
+| `transform` | 24,6 detik |
+| `load` | 305,0 detik |
+| `train` | 138,7 detik |
+| `predict` | 979,3 detik |
+| `publish` | 3722,6 detik |
+
+Setelah publish, MongoDB melaporkan 962.037 dokumen rekomendasi. Semua 200 dokumen yang diambil secara acak memakai versi baru. API untuk pengguna yang diuji mengembalikan peringkat 1–100, `model_version` yang sama dengan log batch, dan `updated_at` pada 14 Desember 2026 pukul 13.50.45 WIB. Publish menjadi tahap terlama pada uji ini.
+
 ### Menjalankan setiap job secara manual
 
 Mulai API dan stream beserta dependensi Kafka dan HDFS. Pastikan HDFS keluar dari safe mode dan pemeriksaan MongoDB mengembalikan `mongodb: connected`.
@@ -54,7 +75,7 @@ docker compose exec -T namenode hdfs dfsadmin -safemode get
 Jika scheduler sudah berjalan, tunggu siklus aktif selesai, lalu hentikan dengan `docker compose stop batch` sebelum menjalankan job manual. Jalankan satu perintah berikut setiap kali dan lanjutkan setelah job sebelumnya selesai. `--no-deps` menggunakan layanan HDFS yang sudah berjalan. `--driver-memory 4g` mengatur heap JVM Spark, sehingga Docker juga perlu menyediakan memori untuk proses Python, Kafka, HDFS, dan layanan lain.
 
 ```powershell
-$spark = @('/opt/spark/bin/spark-submit', '--master', 'local[2]', '--driver-memory', '4g')
+$spark = @('/opt/spark/bin/spark-submit', '--master', 'local[2]', '--driver-memory', '4g', '--conf', 'spark.locality.wait=0s')
 
 docker compose run --rm --no-deps batch @spark /app/jobs/extract.py
 docker compose run --rm --no-deps batch @spark /app/jobs/transform.py
@@ -67,7 +88,7 @@ docker compose run --rm --no-deps batch @spark /app/jobs/publish.py
 Jika kode job berubah setelah image dibuat, jalankan `docker compose build batch` sebelum eksekusi manual. Perintah berikut memasang folder skrip lokal saat menjalankan publish.
 
 ```powershell
-docker compose run --rm --no-deps -v "$($PWD.Path)/app/jobs:/app/jobs:ro" batch /opt/spark/bin/spark-submit --master "local[2]" --driver-memory 4g /app/jobs/publish.py
+docker compose run --rm --no-deps -v "$($PWD.Path)/app/jobs:/app/jobs:ro" batch @spark /app/jobs/publish.py
 ```
 
 Untuk mengisi atau menyegarkan **katalog lagu saja** dari `silver/music_info` yang sudah tersedia, gunakan `--music-only`. Opsi ini menjaga `model_version` dan `updated_at` rekomendasi yang sudah tersimpan.
@@ -145,7 +166,7 @@ def clean_music_info(df):
 
 ### Load (Gold)
 
-Job membaca riwayat statis dan seluruh partisi event Silver yang selesai. Event dideduplikasi kembali berdasarkan `_id` sebelum riwayat digabung. Untuk setiap pasangan pengguna dan lagu, job menjumlahkan `playcount`. Contohnya, 3 putaran dari CSV ditambah 2 event play baru menghasilkan `playcount = 5`. `StringIndexer` mengubah ID teks menjadi `user_index` dan `track_index` bilangan bulat. Pemetaan disimpan agar prediksi bisa dikembalikan ke ID asli. [Kode load](app/jobs/load.py)
+Job membaca riwayat statis dan seluruh partisi event Silver yang selesai. Event dideduplikasi kembali berdasarkan `_id` sebelum riwayat digabung. Untuk setiap pasangan pengguna dan lagu, job menjumlahkan `playcount`. Contohnya, 3 putaran dari CSV ditambah 2 event play baru menghasilkan `playcount = 5`. Spark menyimpan agregasi sementara di RAM atau disk dan memakainya kembali saat encoding. Satu `fit` dari `StringIndexer` mengubah kedua kolom ID teks menjadi `user_index` dan `track_index` bilangan bulat sesuai urutan alfabet. Pemetaan disimpan agar prediksi bisa dikembalikan ke ID asli. [Kode load](app/jobs/load.py)
 
 ```python
 def aggregate_playcount(df):
@@ -157,9 +178,9 @@ def aggregate_playcount(df):
 
 ### Train, predict, dan publish
 
-1. **Train.** ALS memakai `playcount` sebagai sinyal preferensi implisit. Model mempelajari faktor laten pengguna dan lagu dengan `implicitPrefs=True`, `rank=10`, dan `maxIter=10`. Parameter `rank=10` berarti jumlah faktor laten pada model. [Kode train](app/jobs/train.py)
-2. **Predict.** `recommendForAllUsers()` menghasilkan hingga `BATCH_CANDIDATES` lagu per pengguna, dengan nilai bawaan 100. Job mengembalikan indeks numerik ke ID asli, memberi peringkat, dan menyimpan hasil sebagai Parquet. [Kode predict](app/jobs/predict.py)
-3. **Publish.** Dalam satu proses Spark, katalog ditulis terlebih dahulu ke `musics` dengan `_id = track_id`, kemudian rekomendasi ke `recommendations` dengan `_id = user_id`. Tiap partisi mengirim penulisan MongoDB dalam kelompok hingga 1.000 operasi. Publish penuh menghasilkan UUID `model_version` dan `updated_at` baru untuk dokumen rekomendasi yang ditulis. Dokumen pengguna atau lagu yang absen dari hasil terbaru tetap tersimpan. Jika publish terhenti di tengah jalan, koleksi rekomendasi bisa memuat beberapa versi. [Kode publish](app/jobs/publish.py)
+1. **Train.** ALS memakai `playcount` sebagai sinyal preferensi implisit. Model mempelajari faktor laten pengguna dan lagu dengan `implicitPrefs=True`, `rank=10`, dan `maxIter=10`. Parameter `rank=10` berarti jumlah faktor laten pada model. Spark menyimpan hasil antara ALS di RAM dan memakai disk ketika diperlukan. [Kode train](app/jobs/train.py)
+2. **Predict.** `recommendForAllUsers()` menghasilkan hingga `BATCH_CANDIDATES` lagu per pengguna, dengan nilai bawaan 100. Job memulihkan `track_id`, mengelompokkan kandidat berdasarkan `user_index`, lalu memulihkan `user_id` pada satu baris per pengguna. Hasil terurut disimpan sebagai Parquet. [Kode predict](app/jobs/predict.py)
+3. **Publish.** Job memeriksa bahwa output prediksi memiliki penanda `_SUCCESS`. Katalog ditulis ke `musics` dengan `_id = track_id`, lalu rekomendasi ditulis ke `recommendations` dengan `_id = user_id`. Tiap partisi mengirim penulisan MongoDB dalam kelompok hingga 1.000 operasi. Publish penuh mencatat UUID `model_version` dan `updated_at` pada dokumen yang ditulis. Dokumen pengguna atau lagu yang absen dari hasil terbaru tetap tersimpan. Jika publish terhenti di tengah jalan, koleksi rekomendasi bisa memuat beberapa versi. [Kode publish](app/jobs/publish.py)
 
 ## Alur rekomendasi ketika lagu diputar
 

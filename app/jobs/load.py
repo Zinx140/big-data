@@ -5,7 +5,7 @@ from pyspark.ml.feature import StringIndexer
 from pyspark import StorageLevel
 
 spark = SparkSession.builder.appName("LOAD_PROCESS").getOrCreate()
-spark.sparkContext.setLogLevel("OFF")
+spark.sparkContext.setLogLevel("WARN")
 
 hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
 
@@ -25,7 +25,7 @@ def save_parquet(df, filepath):
 def read_listening_history():
     source = f"{SILVER_PATH}/listening_history"
     if not fs.exists(Path(f"{source}/_SUCCESS")):
-        print(f"No listening history data available at {source}. Please run the transformation process first.")
+        raise FileNotFoundError(f"Cleaned listening history is unavailable at {source}")
 
     return spark.read.parquet(source).select(*COLUMNS)
 
@@ -82,26 +82,14 @@ def aggregate_playcount(df):
     )
 
 def encode_ids(df):
-    user_indexer = StringIndexer(
-        inputCol="user_id",
-        outputCol="user_index",
+    indexer = StringIndexer(
+        inputCols=["user_id", "track_id"],
+        outputCols=["user_index", "track_index"],
         stringOrderType="alphabetAsc"
     )
-
-    track_indexer = StringIndexer(
-        inputCol="track_id",
-        outputCol="track_index",
-        stringOrderType="alphabetAsc"
-    )
-
-    user_model = user_indexer.fit(df)
-    df = user_model.transform(df)
-
-    track_model = track_indexer.fit(df)
-    df = track_model.transform(df)
 
     return (
-        df.withColumn(
+        indexer.fit(df).transform(df).withColumn(
             "user_index",
             F.col("user_index").cast("int")
         )
@@ -130,30 +118,21 @@ def aggregate_data():
     df = combine_histories()
 
     print("=" * 50)
-    print("Aggregating playcount...")
-    df = aggregate_playcount(df)
-
-    print("=" * 50)
-    print("Encoding user and track IDs...")
-    df = encode_ids(df)
-
-    df = df.persist(StorageLevel.DISK_ONLY)
+    print("Aggregating playcount and fitting the ID indexer...", flush=True)
+    aggregated = aggregate_playcount(df).persist(StorageLevel.MEMORY_AND_DISK)
+    encoded = None
     try:
-        print("=" * 50)
-        print("Saving ID mappings...")
-        save_id_mapping(df)
+        encoded = encode_ids(aggregated).persist(StorageLevel.MEMORY_AND_DISK)
+        print("Encoding IDs and saving mappings...", flush=True)
+        save_id_mapping(encoded)
+        aggregated.unpersist()
 
-        print("=" * 50)
-        print("Saving ALS training dataset...")
-        save_parquet(df, f"{GOLD_PATH}/als_training")
-
-        print("=" * 50)
-        print("Data aggregation completed successfully.")
-    except Exception as e:
-        print(f"Error during data aggregation: {e}")
-        raise
+        print("Saving ALS training dataset...", flush=True)
+        save_parquet(encoded, f"{GOLD_PATH}/als_training")
     finally:
-        df.unpersist()
+        if encoded is not None:
+            encoded.unpersist()
+        aggregated.unpersist()
 
 
 def main():

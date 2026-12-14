@@ -34,11 +34,6 @@ def load_id_mapping():
     return user_mapping, track_mapping
 
 
-def generate_recommendations(model):
-    print("Generating recommendations...")
-    return model.recommendForAllUsers(RECOMMENDATION_LIMIT)
-
-
 def decode_recommendations(df):
     user_mapping, track_mapping = load_id_mapping()
 
@@ -58,13 +53,6 @@ def decode_recommendations(df):
         F.col("recommendation.rating").alias("score")
     )
 
-    # Mengembalikan ID asli pengguna
-    df = df.join(
-        user_mapping,
-        on="user_index",
-        how="inner"
-    )
-
     # Mengembalikan ID asli lagu
     df = df.join(
         track_mapping,
@@ -72,9 +60,9 @@ def decode_recommendations(df):
         how="inner"
     )
 
-    # Mengelompokkan kembali rekomendasi per pengguna
+    # Padatkan kandidat sebelum join agar ID teks pengguna tidak ikut per kandidat.
     return (
-        df.groupBy("user_id")
+        df.groupBy("user_index")
         .agg(
             F.sort_array(
                 F.collect_list(
@@ -86,6 +74,8 @@ def decode_recommendations(df):
                 )
             ).alias("recommendations")
         )
+        .join(user_mapping, on="user_index", how="inner")
+        .select("user_id", "recommendations")
     )
 
 
@@ -101,18 +91,19 @@ def predict_data():
 
     if model is None:
         raise FileNotFoundError(f"ALS model not found at {MODEL_PATH}")
-    
-    df = generate_recommendations(model)
 
-    print("Decoding recommendation IDs...")
+    if RECOMMENDATION_LIMIT <= 0:
+        raise ValueError("BATCH_CANDIDATES must be positive")
+    df = model.recommendForAllUsers(RECOMMENDATION_LIMIT)
+
     df = decode_recommendations(df)
 
-    print("Saving recommendations...")
+    print(
+        f"Computing top {RECOMMENDATION_LIMIT} candidates for all users, "
+        "decoding IDs, and writing Parquet...",
+        flush=True,
+    )
     save_recommendations(df)
-
-    # Membaca hasil yang telah tersimpan
-    # agar tidak mengulang inference
-    spark.read.parquet(f"{GOLD_PATH}/recommendations").show(5, truncate=False)
 
 
 def main():

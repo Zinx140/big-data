@@ -41,24 +41,17 @@ def publish_musics(batch_size=1000):
 
 def read_recommendations():
     path = f"{GOLD_PATH}/recommendations"
-    hadoop_path = spark._jvm.org.apache.hadoop.fs.Path(path)
+    hadoop_path = spark._jvm.org.apache.hadoop.fs.Path(f"{path}/_SUCCESS")
     filesystem = hadoop_path.getFileSystem(
         spark.sparkContext._jsc.hadoopConfiguration()
     )
 
     if not filesystem.exists(hadoop_path):
-        print(f"No recommendations data available at {path}. Please run the prediction process first.")
-        return None
+        raise FileNotFoundError(f"Completed recommendations are unavailable at {path}")
 
     return spark.read.parquet(path)
 
-def publish_recommendations(batch_size=1000):
-    df = read_recommendations()
-
-    if df is None:
-        print("No recommendations to publish.")
-        return
-
+def publish_recommendations(df, batch_size=1000):
     model_version = str(uuid4())
     updated_at = datetime.now(timezone.utc)
 
@@ -91,7 +84,11 @@ def publish_recommendations(batch_size=1000):
                 collection.bulk_write(operations, ordered=False)
 
     df.foreachPartition(write_partition)
-    print("Recommendation partitions published to MongoDB.")
+    print(
+        "Recommendation partitions published to MongoDB. "
+        f"model_version={model_version} updated_at={updated_at.isoformat()}",
+        flush=True,
+    )
 
 
 def main(music_only=False):
@@ -99,9 +96,12 @@ def main(music_only=False):
         print("=" * 50)
         print("Starting recommendation publishing...")
 
-        publish_musics()
-        if not music_only:
-            publish_recommendations()
+        if music_only:
+            publish_musics()
+        else:
+            recommendations = read_recommendations()
+            publish_musics()
+            publish_recommendations(recommendations)
 
         print("=" * 50)
         print("Publishing completed successfully.")

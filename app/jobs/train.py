@@ -6,7 +6,7 @@ from pyspark import StorageLevel
 
 spark = (SparkSession.builder.appName("TRAIN_PROCESS").getOrCreate())
 
-spark.sparkContext.setLogLevel("OFF")
+spark.sparkContext.setLogLevel("WARN")
 hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
 
 HDFS_ROOT = os.environ["HDFS_ROOT"].rstrip("/")
@@ -19,8 +19,7 @@ Path = spark._jvm.org.apache.hadoop.fs.Path
 def read_training_data():
     source = f"{GOLD_PATH}/als_training"
     if not fs.exists(Path(f"{source}/_SUCCESS")):
-        print(f"Training data not available at {source}. Please run the aggregation process first.")
-        return
+        raise FileNotFoundError(f"ALS training data is unavailable at {source}")
 
     return (
         spark.read.parquet(source)
@@ -50,7 +49,7 @@ def train_als(df):
         numItemBlocks=10,
         nonnegative=True,
         coldStartStrategy="drop",
-        intermediateStorageLevel="DISK_ONLY",
+        intermediateStorageLevel="MEMORY_AND_DISK",
         finalStorageLevel="DISK_ONLY",
         seed=42
     )
@@ -70,11 +69,9 @@ def train_data():
     print("Reading training data from Gold Layer...")
 
     df = read_training_data()
-    df = df.persist(StorageLevel.DISK_ONLY)
+    df = df.persist(StorageLevel.MEMORY_AND_DISK)
 
     try:
-        print("=" * 50)
-        print("Training dataset schema...")
         print("=" * 50)
         print("Training ALS model...")
 
